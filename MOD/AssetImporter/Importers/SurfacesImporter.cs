@@ -51,9 +51,30 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
         {
             MaterialJson materialJson = SurfaceAssetImporterUtils.LoadMaterialJson(data);
 
-            if (materialJson == null) return;
-
             RenderedArea renderedArea = prefab.AddOrGetComponentOnMainThread<RenderedArea>();
+
+            if (materialJson != null) ApplyMaterialJson(renderedArea, materialJson);
+
+            ClampRendererPriority(renderedArea, data.FullAssetName);
+        }
+
+        // Since 1.6.5f1 the game clamps a surface's priority to [-199, -1] (AreaBatchSystem.GetRendererPriority),
+        // then shifts it by its surface layer (Below / Above). Clamp it here too so the creator is told.
+        private const int k_MinRendererPriority = -199;
+        private const int k_MaxRendererPriority = -1;
+
+        private static void ClampRendererPriority(RenderedArea renderedArea, string assetName)
+        {
+            int priority = renderedArea.m_RendererPriority;
+            int clamped = math.clamp(priority, k_MinRendererPriority, k_MaxRendererPriority);
+            if (clamped == priority) return;
+
+            EAI.Logger.Warn($"The surface {assetName} has a renderer priority (_DrawOrder) of {priority}, outside of [{k_MinRendererPriority}, {k_MaxRendererPriority}]. The game uses {clamped} instead.");
+            renderedArea.m_RendererPriority = clamped;
+        }
+
+        private static void ApplyMaterialJson(RenderedArea renderedArea, MaterialJson materialJson)
+        {
             renderedArea.m_RendererPriority = (int)materialJson.TryGetValue("_DrawOrder", renderedArea.m_RendererPriority);
             renderedArea.m_BaseColor = materialJson.TryGetValue("_BaseColor", renderedArea.m_BaseColor);
             renderedArea.m_DecalLayerMask = (DecalLayers)materialJson.TryGetValue("colossal_DecalLayerMask", (float)renderedArea.m_DecalLayerMask);

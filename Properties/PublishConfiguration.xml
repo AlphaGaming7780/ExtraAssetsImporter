@@ -79,7 +79,7 @@ A huge thank you to [Toverux](https://github.com/toverux) for all the work on th
 	<!--Version of the mod-->
 	<ModVersion Value="1.7.6" />
 	<!--Recommended version of the base game to use the mod-->
-	<GameVersion Value="1.5.*" />
+	<GameVersion Value="1.6.*" />
 	<!--Dependency for the mod, can be set multiple times-->
 	<Dependency Id="75724" />
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
