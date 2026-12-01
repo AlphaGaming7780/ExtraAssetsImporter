@@ -1,6 +1,7 @@
 ﻿using Colossal.AssetPipeline;
 using Colossal.IO.AssetDatabase;
 using Colossal.IO.AssetDatabase.VirtualTexturing;
+using Colossal.Json;
 using Colossal.Logging;
 using Colossal.PSI.Environment;
 using ExtraAssetsImporter.AssetImporter;
@@ -15,6 +16,7 @@ using Game;
 using Game.Modding;
 using Game.SceneFlow;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -42,6 +44,8 @@ namespace ExtraAssetsImporter
 
         internal static TextureStreamingSystem textureStreamingSystem;
 
+        private const string kSettingsName = nameof(ExtraAssetsImporter);
+
         //private static HashSet<string> modPathsLoaded = new HashSet<string>();
 
         public void OnLoad(UpdateSystem updateSystem)
@@ -63,40 +67,19 @@ namespace ExtraAssetsImporter
                     Directory.Delete(oldModsPath, false);
                 }
 
-                var oldLocation = Path.Combine(EnvPath.kUserDataPath, "ModsSettings", nameof(ExtraAssetsImporter), "settings.coc");
-
-                if (File.Exists(oldLocation))
-                {
-                    var correctLocation = Path.Combine(EnvPath.kUserDataPath, $"{nameof(ExtraAssetsImporter)}.coc");
-
-                    if (File.Exists(correctLocation))
-                    {
-                        File.Delete(oldLocation);
-                    }
-                    else
-                    {
-                        //Directory.CreateDirectory(Path.GetDirectoryName(correctLocation));
-                        File.Move(oldLocation, correctLocation);
-                    }
-
-                    string parent = Path.GetDirectoryName(oldLocation);
-
-                    Directory.Delete(parent, true);
-                    //if (Directory.GetDirectories(Path.GetDirectoryName(parent)).Length == 0 && Directory.GetFiles(Path.GetDirectoryName(parent)).Length == 0)
-                    //{
-                    //    Directory.Delete(parent);
-                    //}
-
-                }
-
                 if (!GameManager.instance.modManager.TryGetExecutableAsset(this, out var asset)) return;
                 Logger.Info($"Current mod asset at {asset.path}");
 
                 ExtraLocalization.LoadLocalization(Logger, Assembly.GetExecutingAssembly(), false);
 
                 m_Setting = new Setting(this);
+                // Old dedicated settings files, most recent first ("ModSettings" without s in the first versions).
+                m_Setting.MigrateSettingsFile(kSettingsName, Logger,
+                    kSettingsName,
+                    Path.Combine("ModsSettings", nameof(ExtraAssetsImporter), "settings"),
+                    Path.Combine("ModSettings", nameof(ExtraAssetsImporter), "settings"));
                 m_Setting.RegisterInOptionsUI();
-                AssetDatabase.global.LoadSettings(nameof(ExtraAssetsImporter), m_Setting, new Setting(this));
+                AssetDatabase.global.LoadSettings(kSettingsName, m_Setting, new Setting(this));
                 EAIDatabaseManager.ForgetMovedLegacyDatabasePath();
 
                 // MOVE DATABASE OUT OF THE GAME FOLDER

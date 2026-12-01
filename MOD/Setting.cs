@@ -11,8 +11,7 @@ using UnityEngine;
 
 namespace ExtraAssetsImporter
 {
-    //[FileLocation($"ModsSettings\\{nameof(ExtraAssetsImporter)}\\settings")]
-    [FileLocation("ExtraAssetsImporter")]
+    [FileLocation("ModsSettings\\" + nameof(ExtraAssetsImporter))]
     [SettingsUIGroupOrder(kNewImportersGroup, kOldImportersGroup, kMPHGroup)]
     [SettingsUIShowGroupName(kNewImportersGroup, kOldImportersGroup, kMPHGroup)]
     public class Setting : ModSetting
