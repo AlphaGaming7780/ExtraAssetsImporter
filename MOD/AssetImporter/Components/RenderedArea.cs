@@ -1,4 +1,5 @@
-﻿using Colossal.Json;
+﻿using ExtraAssetsImporter.ClassExtension;
+using Colossal.Json;
 using ExtraAssetsImporter.AssetImporter.Importers;
 using ExtraAssetsImporter.AssetImporter.JSONs;
 using ExtraAssetsImporter.AssetImporter.JSONs.Components;
@@ -24,13 +25,13 @@ namespace ExtraAssetsImporter.AssetImporter.Components
 
         public override void Process(PrefabImportData data, Variant componentJson, PrefabBase prefab)
         {
-            RenderedAreaJson json = componentJson.Make<RenderedAreaJson>();
+            RenderedAreaJson json = componentJson.MakeInvariant<RenderedAreaJson>();
             if (json is null)
             {
-                EAI.Logger.Error($"RenderedArea component JSON is null for prefab {prefab.name}.");
+                EAI.Logger.Error($"RenderedArea component JSON is null for prefab {data.FullAssetName}.");
                 return;
             }
-            RenderedArea renderedArea = prefab.AddOrGetComponent<RenderedArea>();
+            RenderedArea renderedArea = prefab.AddOrGetComponentOnMainThread<RenderedArea>();
             renderedArea.m_Material = null;
             renderedArea.m_Roundness = componentJson.TryGetValue("Roundness", out Variant variant) ? variant : json.m_Roundness;
             renderedArea.m_LodBias = componentJson.TryGetValue("LodBias", out Variant variant2) ? variant2 : json.m_LodBias;

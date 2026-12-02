@@ -1,12 +1,15 @@
-﻿using Colossal.Core;
-using Colossal.IO.AssetDatabase;
+﻿using Colossal.IO.AssetDatabase;
 using Colossal.Json;
 using Colossal.UI;
 using ExtraAssetsImporter.AssetImporter.JSONs;
+using ExtraAssetsImporter.ClassExtension;
+using ExtraAssetsImporter.Database;
 using ExtraLib;
+using ExtraLib.Helpers;
 using Game.Prefabs;
 using Game.SceneFlow;
 using Game.UI.Menu;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
@@ -25,28 +28,46 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
 
         public override bool PreImporter => true;
 
+        // Filled during the pre-import pass so the importers (running on their own Tasks afterwards) can
+        // resolve their mod's pack without a main-thread round trip per asset.
+        private static readonly ConcurrentDictionary<string, AssetPackPrefab> s_AssetPacks = new();
+
         private AssetPackJson LoadJSON(string path)
         {
 
             AssetPackJson assetPackJson = new();
             if (File.Exists(path))
             {
-                assetPackJson = Decoder.Decode(File.ReadAllText(path)).Make<AssetPackJson>();
+                assetPackJson = Decoder.Decode(File.ReadAllText(path)).MakeInvariant<AssetPackJson>();
             }
             return assetPackJson;
         }
 
+        // A pack's AssetPath starts with ImporterId, and its mod's folder holds AssetPack.json.
+        protected override string GetScannedFolder(string importerFolder)
+        {
+            return Path.Combine(Path.GetDirectoryName(importerFolder), ImporterId);
+        }
+
+        protected override void PreLoadCustomAssetFolder(ImporterSettings importSettings)
+        {
+            // A pack whose mod was removed since the last pass must not be handed out anymore.
+            s_AssetPacks.Clear();
+        }
+
         public static bool TryGetAssetPackPrefab( PrefabImportData data, out AssetPackPrefab assetPackPrefab )
         {
-            assetPackPrefab = null;
+            if (s_AssetPacks.TryGetValue(data.ModName, out assetPackPrefab)) return true;
 
-            if (EL.m_PrefabSystem.TryGetPrefab(new PrefabID(nameof(AssetPackPrefab), $"{data.ModName} {kAssetEndName}", Colossal.Hash128.CreateGuid($"{data.ModName} {kAssetEndName}")), out var p1)
-                && p1 is AssetPackPrefab assetPack)
+            string fullAssetName = $"{data.ModName} {kAssetEndName}";
+            if (ImportersUtils.TryGetPrefab(new PrefabID(nameof(AssetPackPrefab), fullAssetName, Colossal.Hash128.CreateGuid(fullAssetName)), out PrefabBase prefab)
+                && prefab is AssetPackPrefab assetPack)
             {
-                assetPackPrefab = assetPack;
+                assetPackPrefab = s_AssetPacks.GetOrAdd(data.ModName, assetPack);
                 return true;
             }
 
+            assetPackPrefab = null;
             return false;
 
         }
@@ -56,50 +77,79 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
             numberOfAssets++;
             EAI.Logger.Info($"{modName} {AssetEndName}");
 
-            string assetDataPath = importSettings.isAssetPack ?
-                        Path.Combine(importSettings.outputFolderOffset, modName) :
-                        Path.Combine(importSettings.outputFolderOffset, ImporterId, modName);
+            string fullAssetName = $"{modName} {AssetEndName}";
+
+            // AddCustomAssetsFolder (FileImporter) hands us the full path to AssetPack.json itself, so its
+            // parent is the mod's own root — the same folder the icon (modName.svg/.png) lives in.
+            string sourceFolder = Path.GetDirectoryName(folder);
+
+            string assetDataPath = Path.Combine(ImporterId, modName);
+
+            int sourceAssetFolderHash = EAIDatabaseManager.GetAssetHash(sourceFolder);
+            bool needToUpdateAsset;
+
+            if (importSettings.eaiDatabase.TryGetEAIAsset(fullAssetName, out EAIAsset eaiAsset))
+            {
+                needToUpdateAsset = eaiAsset.SourceAssetHash != sourceAssetFolderHash || eaiAsset.AssetPath != assetDataPath;
+                eaiAsset.SourceAssetHash = sourceAssetFolderHash;
+                eaiAsset.AssetPath = assetDataPath;
+                eaiAsset.SourceModPath = sourceFolder;
+            }
+            else
+            {
+                eaiAsset = new(fullAssetName, sourceAssetFolderHash, assetDataPath, sourceModPath: sourceFolder);
+                needToUpdateAsset = true;
+            }
+
+            string prefabFileName = $"{fullAssetName}{PrefabAsset.kExtension}";
+
+            if (!needToUpdateAsset && ImportersUtils.TryGetCachedPrefab(importSettings, assetDataPath, fullAssetName, prefabFileName, out AssetPackPrefab cachedAssetPackPrefab))
+            {
+                // A prefab ID holds the prefab's name, which only the main thread may read.
+                eaiAsset.PrefabID = MainThreadHelper.RunOnMainThread(() => cachedAssetPackPrefab.GetPrefabID().ToString()).Result;
+                s_AssetPacks[modName] = cachedAssetPackPrefab;
+
+                // The game's locale keeps no string from one session to the next.
+                AddLocalisation(fullAssetName, LoadJSON(folder));
+
+                importSettings.eaiDatabase.AddOrValidateAsset(eaiAsset);
+                ammoutOfAssetsloaded++;
+                return;
+            }
 
             AssetPackJson assetPackJson = LoadJSON(folder);
 
-            AssetPackPrefab assetPackPrefab = ScriptableObject.CreateInstance<AssetPackPrefab>();
+            AssetPackPrefab assetPackPrefab = ImportersUtils.GetOrCreatePrefabInstance<AssetPackPrefab>(fullAssetName, typeof(UIObject));
 
-            string fullAssetName = $"{modName} {AssetEndName}";
-            assetPackPrefab.name = fullAssetName;
+            UIObject assetPackUI = assetPackPrefab.AddOrGetComponentOnMainThread<UIObject>();
 
-            UIObject assetPackUI = assetPackPrefab.AddComponent<UIObject>();
+            string svgIconPath = Path.Combine(sourceFolder, $"{modName}.svg");
 
-            string svgIconPath = Path.Combine(Path.GetDirectoryName(folder), $"{modName}.svg"); // Doesn't work with SVG, fuck.
-            string pngIconPath = Path.Combine(Path.GetDirectoryName(folder), $"{modName}.png"); // Doesn't work with SVG, fuck.
-
-            if (importSettings.isAssetPack)
-            {
-                ImageAsset imageAsset = ImportersUtils.ImportImageFromPath(pngIconPath, assetDataPath, importSettings, fullAssetName);
-
-                if (imageAsset == null) EAI.Logger.Warn("Image asset is null.");
-
-                assetPackUI.m_Icon = imageAsset != null ? imageAsset.ToGlobalUri() : Icons.GetIcon(assetPackPrefab);
-            }
-            else
-            {
-                assetPackUI.m_Icon = File.Exists(svgIconPath) ? $"{Icons.COUIBaseLocation}/{modName}.svg" : Icons.GetIcon(assetPackPrefab);
-            }
-
-            AssetDataPath prefabAssetPath;
-            if (importSettings.isAssetPack)
-            {
-                prefabAssetPath = AssetDataPath.Create(assetDataPath, $"{fullAssetName}{PrefabAsset.kExtension}", EscapeStrategy.None);
-            }
-            else
-            {
-                prefabAssetPath = AssetDataPath.Create(EAI.kTempFolderName, fullAssetName + PrefabAsset.kExtension, EscapeStrategy.None);
-            }
-
+            AssetDataPath prefabAssetPath = AssetDataPath.Create(assetDataPath, prefabFileName, true, EscapeStrategy.None);
             PrefabAsset prefabAsset = importSettings.dataBase.AddAsset<PrefabAsset, ScriptableObject>(prefabAssetPath, assetPackPrefab, Colossal.Hash128.CreateGuid(fullAssetName));
 
-            if (importSettings.savePrefabs) prefabAsset.Save();
+            // The default icon, the save, and the prefab ID read the prefab's name, which only the
+            // main thread may read.
+            eaiAsset.PrefabID = MainThreadHelper.RunOnMainThread(() =>
+            {
+                assetPackUI.m_Icon = File.Exists(svgIconPath) ? $"{Icons.COUIBaseLocation}/{modName}.svg" : Icons.GetIcon(assetPackPrefab);
+                if (importSettings.savePrefabs) prefabAsset.Save();
+                return assetPackPrefab.GetPrefabID().ToString();
+            }).Result;
 
-            MainThreadDispatcher.RunOnMainThread(() => EL.m_PrefabSystem.AddPrefab(assetPackPrefab));
+            TrackMainThreadTask(MainThreadHelper.RunOnMainThread(() => EL.m_PrefabSystem.AddOrUpdatePrefab(assetPackPrefab)));
+            s_AssetPacks[modName] = assetPackPrefab;
+
+            AddLocalisation(fullAssetName, assetPackJson);
+
+            importSettings.eaiDatabase.AddOrValidateAsset(eaiAsset);
+            ammoutOfAssetsloaded++;
+        }
+
+        private void AddLocalisation(string fullAssetName, AssetPackJson assetPackJson)
+        {
+            // The game drops the whole batched source over one null, other assets' names with it.
+            if (assetPackJson.PackName == null) return;
 
             Dictionary<string, string> localisation = new()
             {
@@ -107,8 +157,7 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
                 { $"Assets.DESCRIPTION[{fullAssetName}]", assetPackJson.PackName }
             };
 
-            ImportersUtils.SetupLocalisationForPrefab(localisation, importSettings, assetDataPath, fullAssetName);
-            ammoutOfAssetsloaded++;
+            TrackMainThreadTask(ImportersUtils.SetupLocalisationForPrefab(localisation));
         }
 
         public override void ExportTemplate(string path)

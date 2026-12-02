@@ -1,9 +1,12 @@
-﻿using Colossal.IO.AssetDatabase;
+﻿using Colossal.AssetPipeline;
+using Colossal.IO.AssetDatabase;
 using Colossal.Json;
 using Colossal.Localization;
 using Colossal.PSI.Common;
-using ExtraAssetsImporter.DataBase;
+using ExtraAssetsImporter.AssetImporter;
+using ExtraAssetsImporter.Database;
 using ExtraLib;
+using ExtraLib.Debugger;
 using ExtraLib.Helpers;
 using ExtraLib.Prefabs;
 using Game.Prefabs;
@@ -12,6 +15,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace ExtraAssetsImporter.OldImporters
@@ -76,6 +80,14 @@ namespace ExtraAssetsImporter.OldImporters
             NetLanesLoading = true;
             NetLanesLoaded = false;
 
+            // Measured explicitly, never made current on the main thread: see CreateCustomDecals.
+            PerformanceStats perf = new("Old net lanes importer");
+            int startFrame = Time.frameCount;
+
+            // A pack can register its folder while this runs (deferred mod loading). That folder
+            // waits for the next pass, which starts when this one ends.
+            List<string> folders = new(FolderToLoadNetLanes);
+
             int numberOfNetLanes = 0;
             int ammoutOfNetLanesloaded = 0;
             int failedNetLanes = 0;
@@ -89,7 +101,7 @@ namespace ExtraAssetsImporter.OldImporters
                 progress: 0
             );
 
-            foreach (string folder in FolderToLoadNetLanes)
+            foreach (string folder in folders)
             {
                 if (!Directory.Exists(folder)) continue;
                 foreach (string catFolder in Directory.GetDirectories(folder))
@@ -97,7 +109,7 @@ namespace ExtraAssetsImporter.OldImporters
                         if (Directory.GetFiles(netLanesFolder).Length > 0)
                             numberOfNetLanes++;
                         else
-                            Directory.Delete(netLanesFolder, false);
+                            ImportersUtils.TryDeleteDirectory(netLanesFolder, recursive: false);
             }
 
 
@@ -105,7 +117,10 @@ namespace ExtraAssetsImporter.OldImporters
 
             Dictionary<string, string> csLocalisation = new();
 
-            foreach (string folder in FolderToLoadNetLanes)
+            List<(Task<Surface> SurfaceTask, Action<Task<Surface>> Finish)> pending = new();
+            System.Diagnostics.Stopwatch frameTimer = System.Diagnostics.Stopwatch.StartNew();
+
+            foreach (string folder in folders)
             {
                 if (!Directory.Exists(folder)) continue;
                 foreach (string catFolder in Directory.GetDirectories(folder))
@@ -136,25 +151,31 @@ namespace ExtraAssetsImporter.OldImporters
 
                         FileInfo[] fileInfos = new DirectoryInfo(folder).Parent.GetFiles("*.dll");
                         string modName = fileInfos.Length > 0 ? Path.GetFileNameWithoutExtension(fileInfos[0].Name).Split('_')[0] : new DirectoryInfo(folder).Parent.Name.Split('_')[0];
+                        string sourceModPath = new DirectoryInfo(folder).Parent.FullName;
                         string fullNetLaneName = $"{modName} {catName} {netLanesName} NetLane";
                         string assetDataPath = Path.Combine("CustomNetLanes", modName, catName, netLanesName);
 
+                        RenderPrefab renderPrefab = null;
+                        EAIAsset asset = EAIAsset.Null;
+                        Task<Surface> surfaceTask = null;
+                        bool failed = false;
+
                         try
                         {
-                            RenderPrefab renderPrefab = null;
-
-                            if (!EAIDataBaseManager.TryGetEAIAsset(fullNetLaneName, out EAIAsset asset) || asset.SourceAssetHash != EAIDataBaseManager.GetAssetHash(netLanesFolder))
+                            if (!EAIDatabaseManager.TryGetEAIAsset(fullNetLaneName, out asset) || asset.SourceAssetHash != EAIDatabaseManager.GetAssetHash(netLanesFolder))
                             {
                                 //renderPrefab = CreateRenderPrefab(netLanesFolder, netLanesName, catName, modName, fullNetLaneName, assetDataPath);
-                                renderPrefab = DecalsImporter.CreateRenderPrefab(netLanesFolder, netLanesName, catName, modName, fullNetLaneName, assetDataPath, "CurvedDecal");
-                                asset = new(fullNetLaneName, EAIDataBaseManager.GetAssetHash(netLanesFolder), assetDataPath);
+                                surfaceTask = DecalsImporter.CreateDecalSurfaceAsync(netLanesFolder, netLanesName, perf, "CurvedDecal");
+                                asset = new(fullNetLaneName, EAIDatabaseManager.GetAssetHash(netLanesFolder), assetDataPath);
                             }
                             else
                             {
                                 try
                                 {
 
-                                    renderPrefab = DecalsImporter.GetRenderPrefab(fullNetLaneName, netLanesName);
+                                    using (perf.MakeCurrent())
+                                    using (perf.Measure("Blocking.LoadCached"))
+                                        renderPrefab = DecalsImporter.GetRenderPrefab(fullNetLaneName, netLanesName);
 
                                 }
                                 catch (Exception e) { 
@@ -167,33 +188,95 @@ namespace ExtraAssetsImporter.OldImporters
                                 if (renderPrefab == null)
                                 {
                                     //EAI.Logger.Warn($"EAI failed to load the cached data for {fullNetLaneName}");
-                                    renderPrefab = DecalsImporter.CreateRenderPrefab(netLanesFolder, netLanesName, catName, modName, fullNetLaneName, assetDataPath, "CurvedDecal");
-                                    asset = new(fullNetLaneName, EAIDataBaseManager.GetAssetHash(netLanesFolder), assetDataPath);
+                                    surfaceTask = DecalsImporter.CreateDecalSurfaceAsync(netLanesFolder, netLanesName, perf, "CurvedDecal");
+                                    asset = new(fullNetLaneName, EAIDatabaseManager.GetAssetHash(netLanesFolder), assetDataPath);
                                 }
                             }
-
-                            PrefabBase prefab = CreateCustomNetLane(netLanesFolder, netLanesName, catName, modName, fullNetLaneName, assetDataPath, assetCat, renderPrefab);
-
-                            asset.PrefabID = prefab.GetPrefabID().ToString();
-
-                            if (!csLocalisation.ContainsKey($"Assets.NAME[{fullNetLaneName}]") && !GameManager.instance.localizationManager.activeDictionary.ContainsID($"Assets.NAME[{fullNetLaneName}]")) csLocalisation.Add($"Assets.NAME[{fullNetLaneName}]", netLanesName);
-                            if (!csLocalisation.ContainsKey($"Assets.DESCRIPTION[{fullNetLaneName}]") && !GameManager.instance.localizationManager.activeDictionary.ContainsID($"Assets.DESCRIPTION[{fullNetLaneName}]")) csLocalisation.Add($"Assets.DESCRIPTION[{fullNetLaneName}]", netLanesName);
-
-                            EAIDataBaseManager.AddOrValidateAsset(asset);
-
                         }
                         catch (Exception e)
                         {
-                            failedNetLanes++;
-                            EAI.Logger.Error($"Failed to load the custom netLanes at {netLanesFolder} | ERROR : {e}");
-                            string pathToAssetInDatabase = Path.Combine(EAIAssetDataBaseDescriptor.kRootPath, assetDataPath);
-                            if (Directory.Exists(pathToAssetInDatabase)) Directory.Delete(pathToAssetInDatabase, true);
-                            else EAI.Logger.Warn($"Failed to delete the folder at {pathToAssetInDatabase} because it doesn't exist.");
+                            failed = true;
+                            NetLaneFailed(netLanesFolder, assetDataPath, e);
                         }
-                        ammoutOfNetLanesloaded++;
-                        yield return null;
+
+                        if (failed)
+                        {
+                            ammoutOfNetLanesloaded++;
+
+                            if (frameTimer.ElapsedMilliseconds >= DecalsImporter.FrameBudgetMs)
+                            {
+                                yield return null;
+                                frameTimer.Restart();
+                            }
+
+                            continue;
+                        }
+
+                        // Finishes the import once the asset's textures are ready, or at once for a
+                        // cached asset.
+                        Action<Task<Surface>> finish = completedSurfaceTask =>
+                        {
+                            try
+                            {
+                                if (completedSurfaceTask != null)
+                                {
+                                    using (perf.Measure("Blocking.CreateRenderPrefab"))
+                                        renderPrefab = DecalsImporter.CreateRenderPrefab(completedSurfaceTask.Result, netLanesName, fullNetLaneName, assetDataPath);
+                                }
+
+                                PrefabBase prefab;
+                                using (perf.Measure("Blocking.CreatePrefab"))
+                                    prefab = CreateCustomNetLane(netLanesFolder, netLanesName, catName, modName, fullNetLaneName, assetDataPath, assetCat, renderPrefab);
+
+                                asset.PrefabID = prefab.GetPrefabID().ToString();
+                                asset.SourceModPath = sourceModPath;
+
+                                if (!csLocalisation.ContainsKey($"Assets.NAME[{fullNetLaneName}]") && !GameManager.instance.localizationManager.activeDictionary.ContainsID($"Assets.NAME[{fullNetLaneName}]")) csLocalisation.Add($"Assets.NAME[{fullNetLaneName}]", netLanesName);
+                                if (!csLocalisation.ContainsKey($"Assets.DESCRIPTION[{fullNetLaneName}]") && !GameManager.instance.localizationManager.activeDictionary.ContainsID($"Assets.DESCRIPTION[{fullNetLaneName}]")) csLocalisation.Add($"Assets.DESCRIPTION[{fullNetLaneName}]", netLanesName);
+
+                                EAIDatabaseManager.AddOrValidateAsset(asset);
+                                perf.Increment(completedSurfaceTask == null ? "Assets.Cached" : "Assets.Created");
+                            }
+                            catch (Exception e)
+                            {
+                                NetLaneFailed(netLanesFolder, assetDataPath, e);
+                            }
+
+                            ammoutOfNetLanesloaded++;
+                        };
+
+                        if (surfaceTask == null)
+                        {
+                            finish(null);
+
+                            if (frameTimer.ElapsedMilliseconds >= DecalsImporter.FrameBudgetMs)
+                            {
+                                yield return null;
+                                frameTimer.Restart();
+                            }
+
+                            continue;
+                        }
+
+                        // Texture import is the slow part, so several run at once on worker
+                        // threads, and each asset finishes on the main thread once its textures are
+                        // ready.
+                        pending.Add((surfaceTask, finish));
+                        while (pending.Count >= DecalsImporter.MaxPendingAssets)
+                        {
+                            yield return null;
+                            frameTimer.Restart();
+                            DecalsImporter.FinishCompleted(pending);
+                        }
                     }
                 }
+            }
+
+            while (pending.Count > 0)
+            {
+                yield return null;
+                frameTimer.Restart();
+                DecalsImporter.FinishCompleted(pending);
             }
 
             foreach (string localeID in GameManager.instance.localizationManager.GetSupportedLocales())
@@ -210,8 +293,26 @@ namespace ExtraAssetsImporter.OldImporters
             );
 
             //LoadLocalization();
+
+            // The coroutine went through every folder, so the quit cleanup deletes the assets they
+            // no longer hold.
+            foreach (string folder in folders) EAIDatabaseManager.eaiDatabase.AddScannedFolder(folder);
+
+            FolderToLoadNetLanes.RemoveAll(folders.Contains);
+
+            perf.Increment("Frames", Time.frameCount - startFrame);
+            EAI.Logger.Info(perf.BuildReport());
+
             NetLanesLoaded = true;
             NetLanesLoading = false;
+
+            void NetLaneFailed(string netLanesFolder, string assetDataPath, Exception e)
+            {
+                failedNetLanes++;
+                perf.Increment("Assets.Failed");
+                EAI.Logger.Error($"Failed to load the custom netLanes at {netLanesFolder} | ERROR : {e}");
+                ImportersUtils.TryDeleteDirectory(Path.Combine(EAIAssetDatabaseDescriptor.kRootPath, assetDataPath));
+            }
         }
 
         private static PrefabBase CreateCustomNetLane(string folderPath, string netLanesName, string catName, string modName, string fullNetLaneName, string assetDataPath, UIAssetParentCategoryPrefab assetCat, RenderPrefab renderPrefab)
@@ -238,32 +339,7 @@ namespace ExtraAssetsImporter.OldImporters
             }
 
             string iconPath = Path.Combine(folderPath, "icon.png");
-            string baseColorMapPath = Path.Combine(folderPath, "_BaseColorMap.png");
-            Texture2D texture2D_Icon = new(1, 1);
-            if (File.Exists(iconPath))
-            {
-                byte[] fileData = File.ReadAllBytes(iconPath);
-
-                if (texture2D_Icon.LoadImage(fileData))
-                {
-                    if (texture2D_Icon.width > 128 || texture2D_Icon.height > 128)
-                    {
-                        TextureHelper.ResizeTexture(ref texture2D_Icon, 128, iconPath);
-                    }
-                }
-            }
-            else if (File.Exists(baseColorMapPath))
-            {
-                byte[] fileData = File.ReadAllBytes(baseColorMapPath);
-                if (texture2D_Icon.LoadImage(fileData))
-                {
-                    if (texture2D_Icon.width > 128 || texture2D_Icon.height > 128)
-                    {
-                        TextureHelper.ResizeTexture(ref texture2D_Icon, 128, iconPath);
-                    }
-                }
-            }
-            UnityEngine.Object.Destroy(texture2D_Icon);
+            DecalsImporter.ProcessIcon(folderPath);
 
             if (jsonNetLane.curveProperties != null)
             {
@@ -323,7 +399,7 @@ namespace ExtraAssetsImporter.OldImporters
             netLanesPrefabUI.m_Group = PrefabsHelper.GetOrCreateUIAssetChildCategoryPrefab(assetCat, $"{catName} {assetCat.name}");
 
             AssetDataPath prefabAssetPath = AssetDataPath.Create("TempAssetsFolder", fullNetLaneName + PrefabAsset.kExtension, EscapeStrategy.None);
-            EAIDataBaseManager.EAIAssetDataBase.AddAsset<PrefabAsset, ScriptableObject>(prefabAssetPath, netLanesPrefab, forceGuid: Colossal.Hash128.CreateGuid(fullNetLaneName));
+            EAIDatabaseManager.EAIAssetDatabase.AddAsset<PrefabAsset, ScriptableObject>(prefabAssetPath, netLanesPrefab, forceGuid: Colossal.Hash128.CreateGuid(fullNetLaneName));
 
             EL.m_PrefabSystem.AddPrefab(netLanesPrefab);
 
@@ -332,7 +408,7 @@ namespace ExtraAssetsImporter.OldImporters
 
         private static void VersionCompatiblity(JsonNetLanes jSONNetLanesMaterail, string catName, string netLanesName, string fullNetLaneName)
         {
-            if (EAI.m_Setting.OldImportersCompatibilityDropDown == EAIOldImportersCompatibility.LocalAsset)
+            if (AssetsImporterManager.OldImportersCompatibility == EAIOldImportersCompatibility.LocalAsset)
             {
                 PrefabIdentifierInfo prefabIdentifierInfo = new()
                 {
@@ -341,7 +417,7 @@ namespace ExtraAssetsImporter.OldImporters
                 };
                 jSONNetLanesMaterail.prefabIdentifierInfos.Insert(0, prefabIdentifierInfo);
             }
-            if (EAI.m_Setting.OldImportersCompatibilityDropDown == EAIOldImportersCompatibility.ELT3)
+            if (AssetsImporterManager.OldImportersCompatibility == EAIOldImportersCompatibility.ELT3)
             {
                 PrefabIdentifierInfo prefabIdentifierInfo = new()
                 {
@@ -350,7 +426,7 @@ namespace ExtraAssetsImporter.OldImporters
                 };
                 jSONNetLanesMaterail.prefabIdentifierInfos.Insert(0, prefabIdentifierInfo);
             }
-            if (EAI.m_Setting.OldImportersCompatibilityDropDown == EAIOldImportersCompatibility.PreEditor)
+            if (AssetsImporterManager.OldImportersCompatibility == EAIOldImportersCompatibility.PreEditor)
             {
                 PrefabIdentifierInfo prefabIdentifierInfo = new()
                 {

@@ -23,11 +23,11 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
 
         protected override PrefabBase Import(PrefabImportData data)
         {
-            NetLaneGeometryPrefab netLanesPrefab = ScriptableObject.CreateInstance<NetLaneGeometryPrefab>();
+            NetLaneGeometryPrefab netLanesPrefab = ImportersUtils.GetOrCreatePrefabInstance<NetLaneGeometryPrefab>(data.FullAssetName);
 
             if(data.PrefabJson != null)
             {
-                NetLanePrefabJson netLanePrefabJson = data.PrefabJson.Make<NetLanePrefabJson>();
+                NetLanePrefabJson netLanePrefabJson = data.PrefabJson.MakeInvariant<NetLanePrefabJson>();
                 netLanePrefabJson.Process(netLanesPrefab);
             }
 
@@ -37,30 +37,12 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
                 SurfaceAsset surfaceAsset = DecalsImporterNew.CreateSurface(data, k_DefaultMaterialName);
                 Mesh[] meshes = DecalsImporterNew.CreateMeshes(surfaceAsset);
 
-                renderPrefab = ImportersUtils.CreateRenderPrefab(data, surfaceAsset, meshes, DecalsImporterNew.SetupDecalRenderPrefab);
+                renderPrefab = ImportersUtils.CreateRenderPrefab(data, surfaceAsset, meshes, DecalsImporterNew.SetupDecalRenderPrefab, typeof(DecalProperties));
             }
 
             netLanesPrefab.AddNetLaneMeshInfo(renderPrefab);
 
             return netLanesPrefab;
-        }
-
-        protected override void VersionCompatiblity(PrefabBase prefabBase, PrefabImportData data)
-        {
-            base.VersionCompatiblity(prefabBase, data);
-
-            ObsoleteIdentifiers obsoleteIdentifiers = prefabBase.AddOrGetComponent<ObsoleteIdentifiers>();
-
-            obsoleteIdentifiers.m_PrefabIdentifiers ??= new PrefabIdentifierInfo[0];
-
-            PrefabIdentifierInfo prefabIdentifierInfo = new()
-            {
-                m_Name = $"{data.ModName} {data.CatName} {data.AssetName} NetLane",
-                m_Type = prefabBase.GetType().Name
-            };
-
-            obsoleteIdentifiers.m_PrefabIdentifiers = obsoleteIdentifiers.m_PrefabIdentifiers.Prepend(prefabIdentifierInfo).ToArray();
-
         }
 
         public override void ExportTemplate(string path)
@@ -75,6 +57,15 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
             }
 
             File.WriteAllText(Path.Combine(path, PrefabJsonName), Encoder.Encode(netLanePrefabJson, EncodeOptions.None));
+
+            // Components of the render prefab (the mesh), such as CurveProperties.
+            RenderPrefabJson renderPrefabJson = new();
+            foreach (ComponentImporter component in AssetsImporterManager.GetComponentImportersForPrefab<RenderPrefab>())
+            {
+                renderPrefabJson.Components.Add(component.ComponentType.FullName, component.GetDefaultJson());
+            }
+
+            File.WriteAllText(Path.Combine(path, ImportersUtils.RenderPrefabJsonName), Encoder.Encode(renderPrefabJson, EncodeOptions.None));
             SurfaceAssetImporterUtils.ExportTemplateMaterialJson(k_DefaultMaterialName, path);
         }
     }

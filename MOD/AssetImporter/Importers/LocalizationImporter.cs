@@ -1,7 +1,7 @@
-﻿using Colossal.Core;
-using Colossal.IO.AssetDatabase;
+﻿using Colossal.IO.AssetDatabase;
 using Colossal.Json;
 using Colossal.Localization;
+using ExtraLib.Helpers;
 using Game.SceneFlow;
 using Game.UI.Menu;
 using System.Collections.Generic;
@@ -17,7 +17,11 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
 
         public override bool PreImporter => true;
 
-        private readonly List<string> LoadedLocales = new();
+        /// <summary>
+        /// Keys of the packs' own fallback-locale files: the importers' default strings skip them.
+        /// Only the main thread reads or writes it.
+        /// </summary>
+        internal static readonly HashSet<string> PackFallbackKeys = new();
 
         public override void ExportTemplate(string path)
         {
@@ -42,34 +46,21 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
 
             Dictionary<string, Dictionary<string, string>> local = LoadLocalization(folder);
 
-            LoadedLocales.AddRange(local[GameManager.instance.localizationManager.fallbackLocaleId].Keys);
+            if (!local.ContainsKey(localizationManager.fallbackLocaleId))
+                EAI.Logger.Warn($"{modName} has no {localizationManager.fallbackLocaleId} localization file in {folder}.");
 
-            foreach (string localeID in GameManager.instance.localizationManager.GetSupportedLocales())
+            foreach (KeyValuePair<string, Dictionary<string, string>> locale in local)
             {
-                if(!local.ContainsKey(localeID)) continue;
+                // Awaited before the pre-import pass ends (ImporterBase), so the strings are registered
+                // before the importers run — no need to wait frames here.
+                TrackMainThreadTask(MainThreadHelper.RunOnMainThread(() =>
+                {
+                    if (locale.Key == localizationManager.fallbackLocaleId)
+                        PackFallbackKeys.UnionWith(locale.Value.Keys);
 
-                if (importSettings.isAssetPack)
-                {
-                    LocaleData localeData = new LocaleData(localeID, local[localeID], new());
-                    AssetDataPath assetDataPath = AssetDataPath.Create(Path.Combine(importSettings.outputFolderOffset, modName, "Localization"), $"{localeID}", EscapeStrategy.None);
-                    LocaleAsset localeAsset = importSettings.dataBase.AddAsset<LocaleAsset>(assetDataPath);
-                    localeAsset.SetData(localeData, localizationManager.LocaleIdToSystemLanguage(localeID), localizationManager.GetLocalizedName(localeID));
-                    localeAsset.Save();
-                    MainThreadDispatcher.RunOnMainThread(() => localizationManager.AddLocale(localeAsset));
-                    //GameManager.instance.localizationManager.AddLocale(localeAsset);
-                } else
-                {
-                    MainThreadDispatcher.RunOnMainThread(() => localizationManager.AddSource(localeID, new MemorySource(local[localeID])));
-                    //GameManager.instance.localizationManager.AddSource(localeID, new MemorySource(local[localeID]));
-                }
-                MainThreadDispatcher.WaitXFrames(1).Wait();
+                    localizationManager.AddSource(locale.Key, new MemorySource(locale.Value));
+                }));
             }
-        }
-
-        public override void Reset()
-        {
-            base.Reset();
-            LoadedLocales.Clear();
         }
 
         private Dictionary<string, Dictionary<string, string>> LoadLocalization(string folder)

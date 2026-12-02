@@ -1,4 +1,5 @@
-﻿using Colossal.Json;
+﻿using ExtraAssetsImporter.ClassExtension;
+using Colossal.Json;
 using ExtraAssetsImporter.AssetImporter.Components;
 using ExtraAssetsImporter.AssetImporter.JSONs;
 using ExtraAssetsImporter.AssetImporter.JSONs.Prefabs;
@@ -22,12 +23,12 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
 
         protected override PrefabBase Import(PrefabImportData data)
         {
-            SurfacePrefab surfacePrefab = ScriptableObject.CreateInstance<SurfacePrefab>();
+            SurfacePrefab surfacePrefab = ImportersUtils.GetOrCreatePrefabInstance<SurfacePrefab>(data.FullAssetName, typeof(RenderedArea));
             surfacePrefab.m_Color = new(255f, 255f, 255f, 0.05f);
 
             if (data.PrefabJson != null)
             {
-                AreaPrefabJson areaPrefabJson = data.PrefabJson.Make<AreaPrefabJson>();
+                AreaPrefabJson areaPrefabJson = data.PrefabJson.MakeInvariant<AreaPrefabJson>();
                 areaPrefabJson.Process(surfacePrefab);
             }
 
@@ -38,11 +39,9 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
 
         private void SetupRenderedArea(SurfacePrefab surfacePrefab, PrefabImportData data )
         {
-            RenderedArea renderedArea = surfacePrefab.AddComponent<RenderedArea>();
+            RenderedArea renderedArea = surfacePrefab.AddOrGetComponentOnMainThread<RenderedArea>();
 
-            renderedArea.m_BaseColorMap = TextureAssetImporterUtils.ImportTexture_BaseColorMap(data);
-            renderedArea.m_NormalMap = TextureAssetImporterUtils.ImportTexture_NormalMap(data);
-            renderedArea.m_MaskMap = TextureAssetImporterUtils.ImportTexture_MaskMap(data);
+            (renderedArea.m_BaseColorMap, renderedArea.m_NormalMap, renderedArea.m_MaskMap) = TextureAssetImporterUtils.ImportSurfaceTextures(data);
 
             ProcessMaterialJSON(surfacePrefab, data);
 
@@ -52,9 +51,30 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
         {
             MaterialJson materialJson = SurfaceAssetImporterUtils.LoadMaterialJson(data);
 
-            if (materialJson == null) return;
+            RenderedArea renderedArea = prefab.AddOrGetComponentOnMainThread<RenderedArea>();
 
-            RenderedArea renderedArea = prefab.AddOrGetComponent<RenderedArea>();
+            if (materialJson != null) ApplyMaterialJson(renderedArea, materialJson);
+
+            ClampRendererPriority(renderedArea, data.FullAssetName);
+        }
+
+        // Since 1.6.5f1 the game clamps a surface's priority to [-199, -1] (AreaBatchSystem.GetRendererPriority),
+        // then shifts it by its surface layer (Below / Above). Clamp it here too so the creator is told.
+        private const int k_MinRendererPriority = -199;
+        private const int k_MaxRendererPriority = -1;
+
+        private static void ClampRendererPriority(RenderedArea renderedArea, string assetName)
+        {
+            int priority = renderedArea.m_RendererPriority;
+            int clamped = math.clamp(priority, k_MinRendererPriority, k_MaxRendererPriority);
+            if (clamped == priority) return;
+
+            EAI.Logger.Warn($"The surface {assetName} has a renderer priority (_DrawOrder) of {priority}, outside of [{k_MinRendererPriority}, {k_MaxRendererPriority}]. The game uses {clamped} instead.");
+            renderedArea.m_RendererPriority = clamped;
+        }
+
+        private static void ApplyMaterialJson(RenderedArea renderedArea, MaterialJson materialJson)
+        {
             renderedArea.m_RendererPriority = (int)materialJson.TryGetValue("_DrawOrder", renderedArea.m_RendererPriority);
             renderedArea.m_BaseColor = materialJson.TryGetValue("_BaseColor", renderedArea.m_BaseColor);
             renderedArea.m_DecalLayerMask = (DecalLayers)materialJson.TryGetValue("colossal_DecalLayerMask", (float)renderedArea.m_DecalLayerMask);

@@ -4,6 +4,7 @@ using ExtraAssetsImporter.AssetImporter.Components;
 using ExtraAssetsImporter.AssetImporter.JSONs.Prefabs;
 using ExtraAssetsImporter.AssetImporter.Utils;
 using ExtraAssetsImporter.ClassExtension;
+using ExtraLib.Debugger;
 using Game.Prefabs;
 using Game.Rendering;
 using System.IO;
@@ -20,7 +21,7 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
 
         protected override PrefabBase Import(PrefabImportData data)
         {
-            StaticObjectPrefab decalPrefab = ScriptableObject.CreateInstance<StaticObjectPrefab>();
+            StaticObjectPrefab decalPrefab = ImportersUtils.GetOrCreatePrefabInstance<StaticObjectPrefab>(data.FullAssetName);
 
             RenderPrefabBase renderPrefab = ImportersUtils.GetRenderPrefab(data);
             if (renderPrefab == null)
@@ -28,7 +29,7 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
                 SurfaceAsset surface = CreateSurface(data);
                 Mesh[] meshes = CreateMeshes(surface);
 
-                renderPrefab = ImportersUtils.CreateRenderPrefab(data, surface, meshes, SetupDecalRenderPrefab);
+                renderPrefab = ImportersUtils.CreateRenderPrefab(data, surface, meshes, SetupDecalRenderPrefab, typeof(DecalProperties));
             }
 
             decalPrefab.AddObjectMeshInfo(renderPrefab);
@@ -39,7 +40,7 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
         public static void SetupDecalRenderPrefab(PrefabImportData data, RenderPrefab renderPrefab, SurfaceAsset surface)
         {
             Vector4 TextureArea = surface.vectors.ContainsKey("colossal_TextureArea") ? surface.vectors["colossal_TextureArea"] : new Vector4(0, 0, 1, 1);
-            DecalProperties decalProperties = renderPrefab.AddOrGetComponent<DecalProperties>();
+            DecalProperties decalProperties = renderPrefab.AddOrGetComponentOnMainThread<DecalProperties>();
             decalProperties.m_TextureArea = new(new(TextureArea.x, TextureArea.y), new(TextureArea.z, TextureArea.w));
             decalProperties.m_LayerMask = (DecalLayers)surface.floats["colossal_DecalLayerMask"];
             decalProperties.m_RendererPriority = (int)(surface.HasProperty("_DrawOrder") ? surface.floats["_DrawOrder"] : 0);
@@ -57,7 +58,8 @@ namespace ExtraAssetsImporter.AssetImporter.Importers
 
             Task<Mesh> task = ImportersUtils.CreateBoxMeshAsyncOnMainThread(MeshSize);
 
-            task.Wait();
+            using (PerformanceStats.MeasureCurrent("Blocking.CreateBoxMesh"))
+                task.Wait();
 
             Mesh mesh = task.Result;
             return new[] { mesh };

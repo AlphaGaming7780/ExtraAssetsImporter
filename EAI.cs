@@ -1,12 +1,13 @@
 ﻿using Colossal.AssetPipeline;
 using Colossal.IO.AssetDatabase;
 using Colossal.IO.AssetDatabase.VirtualTexturing;
+using Colossal.Json;
 using Colossal.Logging;
 using Colossal.PSI.Environment;
 using ExtraAssetsImporter.AssetImporter;
 using ExtraAssetsImporter.AssetImporter.Components;
 using ExtraAssetsImporter.AssetImporter.Importers;
-using ExtraAssetsImporter.DataBase;
+using ExtraAssetsImporter.Database;
 using ExtraAssetsImporter.OldImporters;
 using ExtraLib;
 using ExtraLib.Debugger;
@@ -15,6 +16,7 @@ using Game;
 using Game.Modding;
 using Game.SceneFlow;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -38,9 +40,11 @@ namespace ExtraAssetsImporter
 
         internal const string kTempFolderName = "TempAssetsFolder";
 
-        internal static string pathTempFolder => Path.Combine(EAIAssetDataBaseDescriptor.kRootPath, kTempFolderName);
+        internal static string PathTempFolder => Path.Combine(EAIAssetDatabaseDescriptor.kRootPath, kTempFolderName);
 
         internal static TextureStreamingSystem textureStreamingSystem;
+
+        private const string kSettingsName = nameof(ExtraAssetsImporter);
 
         //private static HashSet<string> modPathsLoaded = new HashSet<string>();
 
@@ -63,40 +67,20 @@ namespace ExtraAssetsImporter
                     Directory.Delete(oldModsPath, false);
                 }
 
-                var oldLocation = Path.Combine(EnvPath.kUserDataPath, "ModsSettings", nameof(ExtraAssetsImporter), "settings.coc");
-
-                if (File.Exists(oldLocation))
-                {
-                    var correctLocation = Path.Combine(EnvPath.kUserDataPath, $"{nameof(ExtraAssetsImporter)}.coc");
-
-                    if (File.Exists(correctLocation))
-                    {
-                        File.Delete(oldLocation);
-                    }
-                    else
-                    {
-                        //Directory.CreateDirectory(Path.GetDirectoryName(correctLocation));
-                        File.Move(oldLocation, correctLocation);
-                    }
-
-                    string parent = Path.GetDirectoryName(oldLocation);
-
-                    Directory.Delete(parent, true);
-                    //if (Directory.GetDirectories(Path.GetDirectoryName(parent)).Length == 0 && Directory.GetFiles(Path.GetDirectoryName(parent)).Length == 0)
-                    //{
-                    //    Directory.Delete(parent);
-                    //}
-
-                }
-
                 if (!GameManager.instance.modManager.TryGetExecutableAsset(this, out var asset)) return;
                 Logger.Info($"Current mod asset at {asset.path}");
 
                 ExtraLocalization.LoadLocalization(Logger, Assembly.GetExecutingAssembly(), false);
 
                 m_Setting = new Setting(this);
+                // Old dedicated settings files, most recent first ("ModSettings" without s in the first versions).
+                m_Setting.MigrateSettingsFile(kSettingsName, Logger,
+                    kSettingsName,
+                    Path.Combine("ModsSettings", nameof(ExtraAssetsImporter), "settings"),
+                    Path.Combine("ModSettings", nameof(ExtraAssetsImporter), "settings"));
                 m_Setting.RegisterInOptionsUI();
-                AssetDatabase.global.LoadSettings(nameof(ExtraAssetsImporter), m_Setting, new Setting(this));
+                AssetDatabase.global.LoadSettings(kSettingsName, m_Setting, new Setting(this));
+                EAIDatabaseManager.ForgetMovedLegacyDatabasePath();
 
                 // MOVE DATABASE OUT OF THE GAME FOLDER
                 oldModsPath = Path.Combine(EnvPath.kContentPath, "Mods");
@@ -106,7 +90,7 @@ namespace ExtraAssetsImporter
                 {
                     try
                     {
-                        Directory.Move(oldDataPath, m_Setting.DatabasePath ?? EAIDataBaseManager.defaultDatabasePath);
+                        Directory.Move(oldDataPath, m_Setting.DatabasePath ?? EAIDatabaseManager.defaultDatabasePath);
                     }
                     catch
                     {
@@ -128,6 +112,7 @@ namespace ExtraAssetsImporter
                 string pathToDataCustomSurfaces = Path.Combine(pathModsData, "CustomSurfaces");
                 string pathToDataCustomNetLanes = Path.Combine(pathModsData, "CustomNetLanes");
 
+                // Localization first: the asset packs' default names check its PackFallbackKeys.
                 AssetsImporterManager.AddImporter<LocalizationImporter>();
                 AssetsImporterManager.AddImporter<AssetPackImporter>();
 
@@ -173,7 +158,35 @@ namespace ExtraAssetsImporter
 		public void OnDispose()
 		{
 			Logger.Info(nameof(OnDispose));
-			EAIDataBaseManager.CheckIfDataBaseNeedToBeRelocated();
+
+			// Nothing loaded: OnLoad threw, or the quit came before the import.
+			// A throw here escapes ModManager.InitializeMods, so the mods after EAI would not load.
+			if (EAIDatabaseManager.eaiDatabase == null) return;
+
+			// Each step runs even if the one before it fails.
+			try
+			{
+				if (AssetsImporterManager.IsImportFinished && !AssetsImporterManager.HasImportFailed && EAIDatabaseManager.IsPlaysetLoaded()) EAIDatabaseManager.eaiDatabase.ClearNotImportedAssets();
+			}
+			catch (Exception e)
+			{
+				Logger.Error($"Failed to remove the assets no import saw from the database.\n{e}");
+			}
+
+			// A running pass writes into the database folder, so the folder must not move under it.
+			if (!AssetsImporterManager.IsImporting)
+			{
+				try
+				{
+					EAIDatabaseManager.MoveLegacyDatabaseFolder();
+					EAIDatabaseManager.CheckIfDatabaseNeedToBeRelocated();
+				}
+				catch (Exception e)
+				{
+					Logger.Error($"Failed to move the database.\n{e}");
+				}
+			}
+
             ClearData();
 		}
 
@@ -185,11 +198,16 @@ namespace ExtraAssetsImporter
 
         internal static void ClearData()
 		{
-			if (Directory.Exists(pathTempFolder))
-			{
-				Directory.Delete(pathTempFolder, true);
-			}
-            if ( EAI.m_Setting.DeleteDataBase ) EAIDataBaseManager.DeleteDatabase();
+			ClearTempFolder();
+            if ( EAI.m_Setting.DeleteDataBase ) EAIDatabaseManager.DeleteDatabase();
+        }
+
+        internal static void ClearTempFolder()
+        {
+            if (Directory.Exists(PathTempFolder))
+            {
+                Directory.Delete(PathTempFolder, true);
+            }
         }
 
         internal static void AutoImportCustomAssets()

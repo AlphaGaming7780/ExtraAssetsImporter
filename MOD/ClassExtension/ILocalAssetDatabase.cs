@@ -1,5 +1,5 @@
 ﻿using Colossal.IO.AssetDatabase;
-using ExtraAssetsImporter.DataBase;
+using ExtraAssetsImporter.Database;
 using Game.Prefabs;
 using System;
 using System.IO;
@@ -77,6 +77,17 @@ namespace ExtraAssetsImporter.ClassExtension
             if (TryGetOrAddAsset<PrefabAsset>(assetDatabase, assetDataPath, out PrefabAsset prefabAsset))
             {
                 prefab = prefabAsset.Load<T>();
+                return prefab != null;
+            }
+            prefab = null;
+            return false;
+        }
+
+        public static bool TryLoadPrefab(this ILocalAssetDatabase assetDatabase, AssetDataPath assetDataPath, out PrefabBase prefab)
+        {
+            if (TryGetOrAddAsset<PrefabAsset>(assetDatabase, assetDataPath, out PrefabAsset prefabAsset))
+            {
+                prefab = prefabAsset.Load() as PrefabBase;
                 return prefab != null;
             }
             prefab = null;
