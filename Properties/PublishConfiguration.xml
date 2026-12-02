@@ -55,18 +55,18 @@ A huge thank you to [Toverux](https://github.com/toverux) for all the work on th
 
 # Translation
 ⚠️ This mod uses crowdin so there maybe inconsistencies with translations due to translations from different translators ⚠️
-- ✔️French 100% : aricoseco, Edou24, Triton Supreme, Morgan · Toverux (toverux)
-- ✔️Chinese Simplified 100% : RilkeXS(无手文) (RilkeXS), baka-gourd, 一叶杳舟 (Yao_Zhou), boan51204, Kelvin Ong (kelvinspaces), Dennis Wang (baipin)
-- ✔️Chinese Traditional 100% : Tiger Zhang (tiger42231), Source Design (source_design), Kelvin Ong (kelvinspaces), nd381, Dennis Wang (baipin)
-- ⚠️German 64% : Konsi, Fuchs23
-- ⚠️Italian 10% : Stefano (Furios)
-- ⚠️Japanese 47% : nd381
-- ✔️Korean 100% : Hinanchovo, lion mitchell (acelion19)
-- ✔️Polish 100% : Lisek, karmel68
-- ✔️Portuguese 100% : Tiago Correia (ti4go) -> [European Portuguese Localization mod](https://mods.paradoxplaza.com/mods/92599/Windows)
-- ⚠️Portuguese, Brazilian 98% : TiZedoGrelo, Miguel Pereira Campos (mpcamposz), davi (dvzz), Matheus Bernardes da Rocha Reis (matheusbreis10)
-- ⚠️Russian 20% : Mihail (kaktyc), Lek0ms, MrSandcraft
-- ✔️Spanish 100% : elGendo87
+- ⚠️French 62% : aricoseco, Edou24, Triton Supreme, Morgan · Toverux (toverux)
+- ⚠️Chinese Simplified 62% : RilkeXS(无手文) (RilkeXS), baka-gourd, 一叶杳舟 (Yao_Zhou), boan51204, Kelvin Ong (kelvinspaces), Dennis Wang (baipin)
+- ⚠️Chinese Traditional 62% : Tiger Zhang (tiger42231), Source Design (source_design), Kelvin Ong (kelvinspaces), nd381, Dennis Wang (baipin)
+- ⚠️German 57% : Konsi, Fuchs23
+- ⚠️Italian 8% : Stefano (Furios)
+- ⚠️Japanese 46% : nd381
+- ⚠️Korean 62% : Hinanchovo, lion mitchell (acelion19)
+- ⚠️Polish 62% : Lisek, karmel68
+- ⚠️Portuguese 62% : Tiago Correia (ti4go) -> [European Portuguese Localization mod](https://mods.paradoxplaza.com/mods/92599/Windows)
+- ⚠️Portuguese, Brazilian 62% : TiZedoGrelo, Miguel Pereira Campos (mpcamposz), davi (dvzz), Matheus Bernardes da Rocha Reis (matheusbreis10)
+- ⚠️Russian 12% : Mihail (kaktyc), Lek0ms, MrSandcraft
+- ⚠️Spanish 62% : elGendo87
 	</LongDescription>
 	<!--Thumbnail-->
 	<Thumbnail Value="Properties/EAI.png" />
@@ -115,6 +115,20 @@ A huge thank you to [Toverux](https://github.com/toverux) for all the work on th
 - Fixed a memory leak when a texture or decal import fails.
 - Fixed the missing icon of the localization import notification.
 - Fixed various stability issues during import.
+
+### Localisation
+* French : 100% → 62%
+* Chinese Simplified : 100% → 62%
+* Chinese Traditional : 100% → 62%
+* German : 64% → 57%
+* Italian : 10% → 8%
+* Japanese : 47% → 46%
+* Korean : 100% → 62%
+* Polish : 100% → 62%
+* Portuguese : 100% → 62%
+* Portuguese, Brazilian : 98% → 62%
+* Russian : 20% → 12%
+* Spanish : 100% → 62%
 	</ChangeLog>
 	<!--External link. supported types are discord, github, youtube, twitch, x, paypal, patreon-->
 	<ExternalLink Type="youtube" Url="https://youtu.be/aALkRFdWOhM?si=nd_caJkElHPi6thE" />
