@@ -106,7 +106,7 @@ A huge thank you to [Toverux](https://github.com/toverux) for all the work on th
 - Surface render priority is now clamped to the range the game supports (-199 to -1), with a warning in the log.
 
 ### Fixes
-- Updated for game version 1.7.0f1 (Parks & Adventures).
+- Updated for game version 1.7.0f1 (Parks &amp; Adventures).
 - Fixed colors in the new importers' JSON files being read as black and transparent on systems that use a comma as decimal separator.
 - Fixed a game freeze that could happen while importing assets.
 - Fixed edited assets not always being detected and rebuilt.
