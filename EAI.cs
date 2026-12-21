@@ -142,7 +142,10 @@ namespace ExtraAssetsImporter
 
                 textureStreamingSystem = updateSystem.World.GetOrCreateSystemManaged<TextureStreamingSystem>(); // to use VT, should not be used normally.
                 
-                EL.AddOnInitialize(Initialize);
+                ModHelper.AddOnInitialize(Initialize);
+
+                // A save resumed from the launcher must not load before the custom assets it uses.
+                ModHelper.AddWaitBeforeResume(() => AssetsImporterManager.IsImportFinished || AssetsImporterManager.HasImportStopped, nameof(ExtraAssetsImporter));
 
                 updateSystem.UpdateAt<sys>(SystemUpdatePhase.MainLoop);
 

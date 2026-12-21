@@ -57,6 +57,7 @@ namespace ExtraAssetsImporter.AssetImporter
         private static int s_NewImportersPassRunning;
 
         private static bool s_ImportStarted;
+        private static bool s_ImportPassStarted;
         private static bool s_LatePassPending;
 
         public static bool IsImporting => IsPassRunning || s_LatePassPending;
@@ -76,6 +77,9 @@ namespace ExtraAssetsImporter.AssetImporter
         private static volatile bool s_ImportFailed;
 
         internal static bool HasImportFailed => s_ImportFailed;
+
+        // A failed pass that no longer runs: what it did not import never comes, though IsImporting can stay true.
+        internal static bool HasImportStopped => s_ImportFailed && s_ImportPassStarted && Volatile.Read(ref s_NewImportersPassRunning) == 0 && AreOldImportersFinished();
 
         internal static void MarkImportFailed()
         {
@@ -239,6 +243,8 @@ namespace ExtraAssetsImporter.AssetImporter
 
         private static void RunImportPass(bool includeOldImporters, bool isLatePass)
         {
+            s_ImportPassStarted = true;
+
             bool runNewImporters = EAI.m_Setting.UseNewImporters;
             if (runNewImporters && Interlocked.CompareExchange(ref s_NewImportersPassRunning, 1, 0) != 0)
             {
@@ -518,15 +524,20 @@ namespace ExtraAssetsImporter.AssetImporter
                 .ToList());
         }
 
+        private static bool AreOldImportersFinished()
+        {
+            if (!EAI.m_Setting.UseOldImporters) return true;
+
+            if (EAI.m_Setting.Decals && !DecalsImporter.DecalsLoaded) return false;
+            if (EAI.m_Setting.Surfaces && !SurfacesImporter.SurfacesIsLoaded) return false;
+            if (EAI.m_Setting.NetLanes && !NetLanesDecalImporter.NetLanesLoaded) return false;
+
+            return true;
+        }
+
         public static bool AreImportersFinished()
         {
-            // Conditions des anciens importers
-            if (EAI.m_Setting.UseOldImporters)
-            {
-                if (EAI.m_Setting.Decals && !DecalsImporter.DecalsLoaded) return false;
-                if (EAI.m_Setting.Surfaces && !SurfacesImporter.SurfacesIsLoaded) return false;
-                if (EAI.m_Setting.NetLanes && !NetLanesDecalImporter.NetLanesLoaded) return false;
-            }
+            if (!AreOldImportersFinished()) return false;
 
             if(EAI.m_Setting.UseNewImporters)
             {
